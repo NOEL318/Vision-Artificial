@@ -1,0 +1,17 @@
+{
+  "difuso": {
+    "costo_cambio": 2.0,
+    "sesgo": 0.0,
+    "ajuste_agarre": 2
+  },
+  "svm": {
+    "costo_cambio": 8.0,
+    "sesgo": 0.0,
+    "ajuste_agarre": 3
+  },
+  "knn": {
+    "costo_cambio": 8.0,
+    "sesgo": 0.0,
+    "ajuste_agarre": 3
+  }
+}

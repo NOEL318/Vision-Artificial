@@ -1,0 +1,26 @@
+{
+  "version": "2.0.0",
+  "tasks": [
+    {
+      "label": "1. Crear entorno e instalar dependencias",
+      "type": "shell",
+      "command": "py -3.13 --version; py -3.13 -m venv .venv; if ($?) { .\\.venv\\Scripts\\python.exe -m pip install --upgrade pip; .\\.venv\\Scripts\\python.exe -m pip install -r requirements.txt }",
+      "options": { "shell": { "executable": "powershell.exe", "args": ["-NoProfile", "-Command"] } },
+      "problemMatcher": []
+    },
+    {
+      "label": "2. Verificar instalación (MediaPipe + modelo)",
+      "type": "shell",
+      "command": ".\\.venv\\Scripts\\python.exe -c \"import mediapipe, cv2, sklearn; print('MediaPipe', mediapipe.__version__, '| OpenCV', cv2.__version__); import sys; sys.path.insert(0, '.'); from mano.detector import asegurar_modelo; print('Modelo:', asegurar_modelo('modelos/hand_landmarker.task'))\"",
+      "options": { "shell": { "executable": "powershell.exe", "args": ["-NoProfile", "-Command"] } },
+      "problemMatcher": []
+    },
+    {
+      "label": "Generar datos sintéticos de prueba",
+      "type": "shell",
+      "command": ".\\.venv\\Scripts\\python.exe pruebas\\sintetico.py --salida pruebas\\datos",
+      "options": { "shell": { "executable": "powershell.exe", "args": ["-NoProfile", "-Command"] } },
+      "problemMatcher": []
+    }
+  ]
+}

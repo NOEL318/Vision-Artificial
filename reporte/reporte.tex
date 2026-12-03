@@ -1,0 +1,210 @@
+% Reporte técnico -- formato IEEE (conferencia). Compilar en Overleaf (pdfLaTeX).
+% 1) python herramientas/figuras.py --dexycb <raiz>     -> reporte/figuras/*.png
+% 2) python herramientas/generar_tablas.py               -> reporte/tablas.tex
+% 3) Subir la carpeta reporte/ completa a Overleaf y compilar.
+% Las cifras y tablas vienen de tablas.tex (herramientas/generar_tablas.py).
+\IfFileExists{IEEEtran.cls}{\documentclass[conference]{IEEEtran}}{%
+  % Respaldo si no está IEEEtran (en Overleaf sí está): dos columnas estilo IEEE
+  \documentclass[10pt,twocolumn,letterpaper]{article}
+  \usepackage[top=0.75in,bottom=1in,left=0.625in,right=0.625in,columnsep=0.25in]{geometry}
+  \usepackage{mathptmx}}
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\IfFileExists{spanish.ldf}{\usepackage[spanish,es-tabla,es-noshorthands]{babel}}{%
+  \renewcommand{\tablename}{Tabla}\renewcommand{\figurename}{Fig.}%
+  \renewcommand{\abstractname}{Resumen}\renewcommand{\refname}{Referencias}}
+\providecommand{\IEEEauthorblockN}[1]{#1\par}
+\providecommand{\IEEEauthorblockA}[1]{{\small #1}}
+\ifdefined\IEEEkeywords\else\newenvironment{IEEEkeywords}{\par\noindent\textbf{\textit{Palabras clave}}---}{\par}\fi
+\usepackage{amsmath,amssymb}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{url}
+\graphicspath{{figuras/}}
+\input{tablas}
+
+\begin{document}
+
+\title{Seguimiento robusto de la mano y detección de agarre/suelta en video de celular para aprendizaje de robots por demostración}
+
+\author{\IEEEauthorblockN{Emiliano Saucedo Tavitas (178574) y Noel Rincon Anaya (181233)}
+\IEEEauthorblockA{Visión Artificial, Universidad de las Américas Puebla}}
+
+\maketitle
+
+\begin{abstract}
+Para que un robot aprenda una tarea viendo a una persona, primero hay que saber dónde está la mano en cada cuadro y en qué momento agarra o suelta un objeto. MediaPipe Hands, el modelo preentrenado más usado para este paso, pierde la mano con poca luz, desenfoque de movimiento y oclusiones. Presentamos un sistema que funciona en CPU y que envuelve a MediaPipe con técnicas clásicas de visión: corrección de iluminación (gamma adaptativa y CLAHE), filtrado bilateral con máscara de enfoque, segmentación de piel con morfología, recorte y ampliación de la región de la mano, flujo óptico de Lucas--Kanade y un filtro de Kalman con suavizador RTS. Para detectar agarres y sueltas combinamos descriptores de forma y movimiento con una medida de si el objeto se desplaza junto con la mano, y decidimos con lógica difusa o SVM más una decisión temporal de dos estados. En DexYCB (subject-01, \nVideos{} videos) el sistema sube la tasa de detección de \detMP\% a \detSis\%, el PCK@10\,px de \pckMP\% a \pckSis\% y reduce el temblor de \temMP{} a \temSis{} px/cuadro$^2$. El F1 de agarre es \fSis\%.
+\end{abstract}
+
+\begin{IEEEkeywords}
+seguimiento de mano, MediaPipe, filtro de Kalman, flujo óptico, detección de agarre, aprendizaje por demostración
+\end{IEEEkeywords}
+
+\section{Introducción}
+Los robots ya pueden aprender tareas a partir de videos de personas, pero el primer eslabón de esa cadena (localizar la mano y saber cuándo cierra o abre los dedos sobre un objeto) todavía falla con video común de celular. Un sistema reciente que traslada la mano humana a un brazo robótico con MediaPipe no encontró la mano en 17.1\,\% de los cuadros, y con objetos tapando la mano su éxito cayó de 86.7\,\% a 9.3\,\%~\cite{shadowing}. Con desenfoque de movimiento MediaPipe pierde al menos la mitad de las manos y también falla con mucha o poca luz~\cite{metamorphic}.
+
+El reto tiene dos objetivos: (1) superar a MediaPipe sin cambios en tasa de detección, precisión de los 21 puntos (PCK@10\,px) y estabilidad (temblor), y (2) marcar el cuadro en que la mano agarra y el cuadro en que suelta un objeto, que es la señal con la que el robot abre y cierra su pinza. Todo debe correr en una computadora sin GPU y con un solo comando.
+
+Nuestras contribuciones son: una cascada de reintentos que solo procesa de nuevo los cuadros donde MediaPipe falla, un suavizado fuera de línea con Kalman+RTS que rellena huecos cortos sin retraso, un descriptor de ``el objeto acompaña a la mano'' basado en flujo óptico disperso y una tabla de ablación que mide el aporte de cada etapa.
+
+\section{Datos y métricas}
+\textbf{DexYCB}~\cite{dexycb}: videos reales de personas tomando y levantando objetos YCB, con los 21 puntos de la mano anotados en la imagen y la pose de cada objeto. Usamos solo subject-01 (100 secuencias, 8 cámaras, 640$\times$480, 30\,fps), dividido en dos mitades: \emph{desarrollo} (secuencias pares), con la que se ajusta y entrena todo, y \emph{validación} (secuencias impares), donde se miden los resultados que reportamos. De cada mitad usamos 25 secuencias con sus 8 cámaras (200 videos). La evaluación final del curso usa otras personas. El orden de los puntos coincide con el de MediaPipe (0 = muñeca, \dots, 20 = punta del meñique). El cuadro de agarre real es el primero en que el objeto agarrado se desplaza más de 5\,mm respecto a su posición inicial (\texttt{pose\_y}).
+
+\textbf{Videos propios}: tres videos de celular (buena luz, poca luz y movimiento rápido) de 23 a 45\,s, en vertical a 464$\times$832, grabados a 60\,fps y convertidos a 30\,fps tomando uno de cada dos cuadros. Una persona saca una pelota de una caja y la deja en otra. Anotamos a mano los eventos con la herramienta \texttt{anotar.py} (4, 4 y 5 eventos): ``agarrar'' es el primer cuadro en que el objeto sale de la caja con la mano y ``soltar'' el cuadro en que la mano lo deja en la otra caja. Los lanzamientos de una mano a otra no se anotaron como eventos.
+
+\textbf{Métricas.} Tasa de detección: porcentaje de cuadros con mano visible en los que se entregan puntos. PCK@10\,px: porcentaje de puntos a 10\,px o menos de la verdad (un cuadro sin detección cuenta como 21 fallas). Temblor: norma media de $\mathbf p_{t+1}-2\mathbf p_t+\mathbf p_{t-1}$ en px/cuadro$^2$. F1 de eventos: un evento es correcto si hay uno real del mismo tipo a $\pm5$ cuadros.
+
+\section{Método}
+La Fig.~\ref{fig:diagrama} resume el sistema. La entrada es un video o una carpeta de imágenes, y la salida son \texttt{puntos.csv} y \texttt{eventos.csv}.
+
+\begin{figure*}[t]
+\centering
+\includegraphics[width=0.9\textwidth]{diagrama_bloques.png}
+\caption{Diagrama de bloques. Azul: camino normal; naranja: cuadros donde MediaPipe no encontró la mano; verde: suavizado y detección de eventos. Entre paréntesis, el tema del curso.}
+\label{fig:diagrama}
+\end{figure*}
+
+\subsection{Detección base y refinamiento por recorte (tema 2.6)}
+MediaPipe Hand Landmarker corre en modo video con exactamente los mismos ajustes que la versión sin cambios (1 mano, umbrales de 0.5). Primero probamos umbrales de 0.35 con 2 manos, pero en los cuadros donde MediaPipe ya funcionaba daba puntos algo peores; así, en esos cuadros partimos de su misma respuesta y nuestras etapas solo actúan donde falla. También probamos un \emph{ensamble}: recortar la mano, ampliarla a 384\,px y promediar las predicciones del recorte y de su espejo. Lo dejamos apagado porque hacía el sistema 4 veces más lento (4.3 contra 17.7 cuadros/s en una laptop).
+
+\subsection{Reintentos sobre la imagen mejorada (temas 2.3, 2.4, 2.5)}
+Solo si MediaPipe no encuentra la mano se mejora la imagen, para no alterar los cuadros que ya funcionan. Si la luminancia media $\mu$ del canal $L^*$ está fuera de $[85,185]$ se aplica gamma adaptativa con $\gamma=\ln 0.5/\ln(\mu/255)$, que lleva la media a gris medio, y después CLAHE sobre $L^*$ (límite 2.0, rejilla $8\times8$). Luego un filtro bilateral (más fuerte con poca luz, donde hay más ruido) y una máscara de enfoque $I+a(I-G_\sigma * I)$ con $a=0.8$ para recuperar bordes perdidos por el desenfoque de movimiento.
+
+\subsection{Región candidata: pista o piel (temas 1.5, 3.5, 4.3--4.5)}
+El reintento (umbral 0.25, hasta 2 manos) se hace sobre un recorte cuadrado de $2\times$ el tamaño de la mano, ampliado a 384\,px con interpolación bicúbica (tema 2.6). Si la mano se vio hace poco, el recorte se centra en la posición predicha por flujo óptico. Si no hay pista (inicio del video o mano perdida mucho tiempo), se segmenta la piel en YCrCb ($133\le Cr\le173$, $77\le Cb\le127$) intersectada con un umbral de Otsu sobre $Cr$ para adaptarse al tono e iluminación. Después se limpia la máscara con apertura y cierre morfológicos, y se prueban las tres componentes conexas (8-conectividad, tema 3.2) más grandes. Un reintento se acepta solo si cae a menos de $1.2s$ de la posición esperada, lo que evita falsos positivos por haber bajado el umbral.
+
+\subsection{Relleno con flujo óptico (tema 6.5)}
+Si los reintentos fallan, los 21 puntos del cuadro anterior se propagan con Lucas--Kanade piramidal (4 niveles, ventana proporcional a $s$) con verificación adelante--atrás. Si menos de la mitad de los puntos pasa la verificación, el cuadro queda vacío. Los puntos que no la pasan se mueven con el desplazamiento mediano. Esto cubre huecos de hasta 8 cuadros.
+
+\subsection{Kalman y suavizador RTS (tema 6.1)}
+Cada una de las 42 coordenadas sigue un modelo de velocidad constante $\mathbf x_t=[p_t,\dot p_t]^\top$, $\mathbf x_{t+1}=F\mathbf x_t+\mathbf w_t$, con $F=\begin{bmatrix}1&1\\0&1\end{bmatrix}$ y $Q=\sigma_a^2\begin{bmatrix}1/4&1/2\\1/2&1\end{bmatrix}$. El ruido de medición depende de la fuente: $\sigma_{det}s$ para detecciones y reintentos y $\sigma_{flujo}s$ (mayor) para puntos propagados. Como el video se procesa completo, aplicamos además el suavizador de Rauch--Tung--Striebel,
+\begin{equation}
+\hat{\mathbf x}_{t|T}=\hat{\mathbf x}_{t|t}+C_t(\hat{\mathbf x}_{t+1|T}-\hat{\mathbf x}_{t+1|t}),\quad C_t=P_{t|t}F^\top P_{t+1|t}^{-1},
+\end{equation}
+que usa cuadros pasados y futuros, quita el temblor sin introducir retraso y rellena huecos de hasta $H$ cuadros. Como $F,Q,H,R$ son comunes a las 42 coordenadas, la covarianza se calcula una sola vez. Los parámetros se eligieron con una búsqueda en rejilla de 216 combinaciones en la mitad de desarrollo: el mayor PCK entre las que superan a MediaPipe en las tres métricas y reducen el temblor al menos a la mitad. Quedaron $\sigma_a=0.01s$, $\sigma_{det}=0.015s$, $\sigma_{flujo}=0.12s$ y $H=10$. La opción con menos temblor (0.84\,px/cuadro$^2$) suavizaba de más y bajaba el PCK 1.3 puntos, por eso no la usamos.
+
+\subsection{Corrección geométrica del sesgo por articulación (tema 2.6)}
+Al analizar errores encontramos que parte del error de MediaPipe es sistemático: DexYCB obtiene sus puntos del modelo MANO y, por ejemplo, sus nudillos quedan más adentro de la mano; en el nudillo medio el error era de 14\,px, siempre en la misma dirección. Ningún filtro temporal quita ese sesgo. Para cada cuadro definimos un marco local de la mano: origen en la muñeca, eje $\mathbf u$ hacia el nudillo medio, eje $\mathbf w$ perpendicular y escala $s$. La quiralidad en la imagen (mano derecha o izquierda, vista de palma o de dorso) es el signo de $(\mathbf p_5-\mathbf p_{17})\cdot\mathbf w$. En la mitad de desarrollo calculamos, para cada quiralidad y articulación, la mediana del error expresado en ese marco y dividido entre $s$, $\mathbf b_j$, y lo restamos: $\mathbf p'_j=\mathbf p_j+s\,R\,\mathbf b_j$. Un primer intento entrenado con 5 videos de mano derecha bajó el PCK de la mano izquierda de 54 a 48\,\%; con 197 videos y separando por quiralidad, la validación cruzada por secuencia mejora ambas manos (derecha 68.9$\to$72.6\,\%, izquierda 66.5$\to$71.0\,\%).
+
+\subsection{Detección de agarre y suelta (temas 5.1, 5.5, 5.7, 6.5)}
+Por cuadro calculamos, normalizando por $s$: el \emph{cierre} de la mano (distancia media de las puntas al centro de la palma, reescalada entre la mano más abierta y más cerrada del video), la apertura pulgar--índice, la rapidez y la velocidad vertical de la palma, y sus promedios en ventanas de 6 cuadros antes y después. El descriptor clave es \emph{¿el objeto acompaña a la mano?}. Se buscan esquinas de Harris (tema 3.1, $k=0.04$) en un disco de radio $0.9s$ alrededor del punto de agarre, fuera de una silueta de la mano dibujada con sus 21 puntos y dilatada (no usamos color, porque el cartón y la madera tienen tono de piel). Esas esquinas se siguen con Lucas--Kanade y cada una se clasifica como ``se movió con la mano'' ($\|\mathbf d-\mathbf v_m\|<0.4\|\mathbf v_m\|$) o ``quieta'' ($\|\mathbf d\|<0.4\|\mathbf v_m\|$). Antes del agarre, la mesa y el objeto están quietos mientras la mano se acerca; al cargar el objeto, este viaja con la mano.
+
+Con esos descriptores obtenemos una evidencia $e_t\in[-1,1]$ de ``sosteniendo'' de dos formas: (a) lógica difusa con cuatro reglas (si la mano se mueve y el objeto la acompaña $\Rightarrow$ sostiene; si se mueve y el objeto no la acompaña $\Rightarrow$ no sostiene; mano cerrada/abierta como evidencia débil), y (b) SVM con kernel RBF o k-NN ($k=15$) entrenados en subject-01. La secuencia de estados se decide con un Viterbi de dos estados que minimiza $\sum_t c_t(s_t)+\beta[s_t\neq s_{t-1}]$, con $c_t(1)=-e_t$ y $c_t(0)=e_t$; el costo de cambio $\beta$ actúa como histéresis. Al inicio de cada segmento se marca ``agarrar'', ajustado al último cuadro de la pausa antes de que la mano arranque (cuando el objeto empieza a moverse). Al final se marca ``soltar'', ajustado al cuadro de máxima velocidad de apertura de los dedos.
+
+\section{Resultados}
+\subsection{Objetivo 1 en DexYCB}
+La Tabla~\ref{tab:principal} compara MediaPipe sin cambios con nuestro sistema sobre \nVideos{} videos de subject-01 (\nCuadros{} cuadros con mano visible), de la mitad de validación. El sistema supera a MediaPipe en las tres métricas: encuentra la mano en 9.1 puntos más de cuadros, sube el PCK@10 5.3 puntos y reduce el temblor 59\,\%. Los números en desarrollo son casi iguales (99.2\,\%, 68.2\,\% y 1.25), lo que indica que los parámetros no se sobreajustaron. El PCK de los cuadros detectados y el error medio salen algo peores que los de MediaPipe porque no se miden sobre los mismos cuadros: MediaPipe solo se evalúa donde encontró la mano, mientras que nosotros entregamos puntos también en cerca de 9\,\% de cuadros difíciles (mano tapada, borrosa o en el borde), donde el error es mayor. Por eso la comparación justa es el PCK@10 general, que cuenta un cuadro sin detección como 21 fallas.
+
+\begin{table}[t]
+\caption{MediaPipe sin cambios contra nuestro sistema (subject-01, mitad de validación)}
+\label{tab:principal}
+\centering
+\begin{tabular}{lrr}
+\toprule
+Métrica & MediaPipe & Sistema \\
+\midrule
+Detección (\%) $\uparrow$ & \detMP & \detSis \\
+PCK@10\,px (\%) $\uparrow$ & \pckMP & \pckSis \\
+PCK@10\,px solo detectados (\%) & \pckdetMP & \pckdetSis \\
+Temblor (px/cuadro$^2$) $\downarrow$ & \temMP & \temSis \\
+Error medio (px) $\downarrow$ & \errMP & \errSis \\
+F1 agarre (\%) $\uparrow$ & \fMP$^*$ & \fSis \\
+\bottomrule
+\end{tabular}\\[2pt]
+{\footnotesize $^*$Aproximación del detector sencillo; el oficial viene en el evaluador.}
+\end{table}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\columnwidth]{metricas.png}\\[2pt]
+\includegraphics[width=\columnwidth]{trayectoria.png}
+\caption{Arriba: las tres métricas del objetivo 1. Abajo: coordenada $x$ de la punta del índice en el video donde MediaPipe pierde más cuadros. El sistema rellena los huecos y elimina el temblor.}
+\label{fig:trayectoria}
+\end{figure}
+
+\subsection{Ablación}
+La Tabla~\ref{tab:ablacion} quita una etapa a la vez, con las mismas 10 secuencias de validación (80 videos). Cada etapa tiene un papel distinto. La corrección geométrica es la que da casi todo el PCK: sin ella baja de 64.5 a 61.1\,\%. Kalman+RTS es el responsable del temblor (sin él sube de 1.18 a 4.88) y además ayuda mucho al agarre: el F1 cae 10.9 puntos sin él, porque los descriptores de rapidez se vuelven ruidosos. El flujo óptico es la etapa que más detección aporta ($-4.6$ puntos sin ella), seguida del realce de nitidez ($-1.5$) y del recorte ampliado ($-1.1$); la segmentación de piel y la corrección de iluminación aportan menos de medio punto, porque en DexYCB casi siempre hay pista previa y la luz es buena. Un resultado honesto: los reintentos suben la detección pero bajan el PCK unas décimas (por ejemplo, 64.7 sin recorte contra 64.5 con él), porque los puntos que encuentran en cuadros difíciles son menos precisos y el suavizado los mezcla con sus vecinos. Lo que no funcionó fue el ensamble (promediar el recorte y su espejo): empeoró las tres métricas y hace el sistema 4 veces más lento, así que quedó apagado. La fila sin ninguna etapa coincide exactamente con MediaPipe, lo que comprueba que nuestras etapas solo actúan donde MediaPipe falla.
+
+\begin{table}[t]
+\caption{Ablación en subject-01 (cada fila quita una etapa)}
+\label{tab:ablacion}
+\centering\footnotesize
+\setlength{\tabcolsep}{3pt}
+\begin{tabular}{lrrrr}
+\toprule
+Variante & Det.\,(\%) & PCK (\%) & Temblor & F1 (\%) \\
+\midrule
+\tablaAblacion
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Objetivo 2: agarre}
+La Tabla~\ref{tab:eventos} compara los clasificadores con validación cruzada agrupada por secuencia (5 pliegues), con los parámetros por defecto y ajustados de la decisión temporal. También incluye la versión difusa sin el descriptor de flujo del objeto. El descriptor ``¿el objeto acompaña a la mano?'' es lo que más aporta: sin él la lógica difusa cae de 65.0 a 42.6\,\%. Con los mismos descriptores, el SVM (81.8\,\%) y el k-NN (81.0\,\%) superan a la lógica difusa porque aprenden la combinación de forma, rapidez y subida que precede al levantamiento; elegimos el SVM. En la mitad de validación, que no se usó para entrenar, el F1 de agarre es \fSis\,\% con una tolerancia de $\pm5$ cuadros.
+
+\begin{table}[t]
+\caption{Detección de agarre en subject-01 (validación cruzada)}
+\label{tab:eventos}
+\centering\footnotesize
+\setlength{\tabcolsep}{2.5pt}
+\begin{tabular}{lrrcr}
+\toprule
+Método & F1 def. & F1 aj. & VP/FP/FN & Err.\,(c) \\
+\midrule
+\tablaEventos
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Videos propios}
+La Tabla~\ref{tab:propios} muestra las métricas en nuestros tres videos, grabados a 60\,fps y convertidos a 30\,fps (1365, 1226 y 695 cuadros). Como no hay puntos verdaderos, la detección se mide sobre todos los cuadros. En el objetivo 1 el sistema da puntos en todos los cuadros (MediaPipe: 84.9, 86.6 y 77.4\,\%) y reduce el temblor 74\,\% con buena luz, 75\,\% con poca luz y 31\,\% con movimiento rápido, donde las aceleraciones reales son mayores. El video lado a lado (poca luz) muestra la comparación cuadro por cuadro.
+
+El objetivo 2, en cambio, no se transfirió: el detector marca 16, 21 y 5 eventos donde anotamos 4, 4 y 5, con F1 de 0 a 8\,\%. La Fig.~\ref{fig:eventos} muestra por qué: la evidencia sí cae a $-1$ cuando la pelota se suelta en la caja (cuadros 165 y 551) y sube al agarrarla (445), pero parpadea mientras la persona mueve la pelota de una mano a otra. Si no se exige el tipo de evento, el sistema encuentra el momento a $\pm30$ cuadros en 9 de 13 eventos, pero confunde agarrar con soltar.
+
+\begin{table}[t]
+\caption{Videos de celular: MediaPipe (MP) contra el sistema}
+\label{tab:propios}
+\centering\footnotesize
+\setlength{\tabcolsep}{2.5pt}
+\begin{tabular}{llrrrrr}
+\toprule
+Video & & Det. & Temblor & F1 & F1 ag. & F1 sol. \\
+\midrule
+\tablaPropios
+\bottomrule
+\end{tabular}
+\end{table}
+
+\section{Análisis de fallas}
+La Fig.~\ref{fig:fallas} muestra cuadros de validación donde ni MediaPipe ni nuestro sistema entregan la mano. Hay tres tipos: (1) la mano casi completamente tapada por el objeto (bote azul, caja de galletas), donde el detector de palma no tiene qué ver; (2) desenfoque de movimiento con poca luz, donde ni la mejora de imagen ni el recorte devuelven una palma reconocible; y (3) el primer cuadro de una secuencia (cuadro 0), donde no hay pista previa ni futura para que el flujo óptico o el Kalman rellenen. Los huecos de más de $H=10$ cuadros también quedan vacíos a propósito, porque interpolar tanto tiempo produce puntos inventados.
+
+En el objetivo 2 encontramos tres causas de la mala transferencia a video de celular: (a) los clips de DexYCB duran 2.4\,s, siempre terminan con el objeto levantado y nunca tienen suelta, mientras que nuestros videos duran 25--45\,s y alternan agarrar y soltar; (b) la persona mantiene la pelota en la mano y la pasa de una mano a otra durante varios segundos, lo que el SVM confunde con agarres y sueltas; y (c) en dos videos la cámara no estaba fija (zoom y movimiento), lo que contamina el descriptor de flujo, que supone fondo quieto. También documentamos dos errores de diseño que corregimos: bajar el umbral de MediaPipe a 0.35 empeoraba los puntos en cuadros que ya funcionaban, y una primera corrección geométrica entrenada con 5 videos de mano derecha bajó el PCK de la mano izquierda de 54 a 48\,\%.
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\columnwidth]{eventos_poca_luz.png}
+\caption{Evidencia de agarre en el video con poca luz. Líneas: anotación (verde agarrar, naranja soltar); triángulos: eventos del sistema; azul: estado ``sosteniendo''.}
+\label{fig:eventos}
+\end{figure}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\columnwidth]{fallas.png}
+\caption{Cuadros de validación sin detección (negro: verdad). Tipos: mano tapada por el objeto, desenfoque con poca luz y primer cuadro sin pista.}
+\label{fig:fallas}
+\end{figure}
+
+\section{Conclusiones}
+Envolver un modelo preentrenado con técnicas clásicas (mejora de imagen, recorte y ampliación, flujo óptico y Kalman con RTS) mejora la detección, la precisión y la estabilidad de la mano en video de celular sin GPU y sin reentrenar la red. En la ablación, la corrección geométrica es la que más precisión aporta, Kalman+RTS la que más estabilidad da y el flujo óptico la que más cuadros recupera. Para el agarre, la pregunta ``¿el objeto se mueve con la mano?'' resultó mucho más informativa que la forma de la mano en DexYCB (F1 de 42.6 a 65.0\,\% en la lógica difusa y 76.2\,\% con SVM en validación), pero el detector no se transfirió a video largo de celular. Como trabajo futuro: entrenar el detector de eventos con video de celular que incluya sueltas, compensar el movimiento de la cámara antes del flujo del objeto y modelar los dedos tapados por el objeto.
+
+\begin{thebibliography}{9}
+\bibitem{dexycb} Y.-W. Chao \emph{et al.}, ``DexYCB: A benchmark for capturing hand grasping of objects,'' en \emph{Proc. IEEE/CVF CVPR}, 2021.
+\bibitem{mediapipe} F. Zhang \emph{et al.}, ``MediaPipe Hands: On-device real-time hand tracking,'' arXiv:2006.10214, 2020.
+\bibitem{shadowing} ``Vision-based hand shadowing for robotic manipulation via inverse kinematics,'' arXiv:2603.11383, 2026.
+\bibitem{metamorphic} ``Robustness evaluation in hand pose estimation models using metamorphic testing,'' arXiv:2303.04566, 2023.
+\bibitem{rts} H. E. Rauch, F. Tung y C. T. Striebel, ``Maximum likelihood estimates of linear dynamic systems,'' \emph{AIAA J.}, vol. 3, no. 8, pp. 1445--1450, 1965.
+\bibitem{lk} J.-Y. Bouguet, ``Pyramidal implementation of the Lucas Kanade feature tracker,'' Intel Corp., 2000.
+\bibitem{clahe} K. Zuiderveld, ``Contrast limited adaptive histogram equalization,'' en \emph{Graphics Gems IV}, 1994, pp. 474--485.
+\end{thebibliography}
+
+\end{document}

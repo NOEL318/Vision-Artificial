@@ -1,0 +1,46 @@
+{
+  "version": "0.2.0",
+  "inputs": [
+    { "id": "entrada", "type": "promptString", "description": "Video o carpeta de imágenes", "default": "videos_propios/buena_luz.mp4" },
+    { "id": "dexycb", "type": "promptString", "description": "Carpeta donde descomprimieron subject-01", "default": "D:/DexYCB" }
+  ],
+  "configurations": [
+    {
+      "name": "correr.py (video o carpeta)",
+      "type": "debugpy", "request": "launch",
+      "program": "${workspaceFolder}/correr.py",
+      "args": ["--entrada", "${input:entrada}", "--salida", "salidas/${fileBasenameNoExtension}"],
+      "cwd": "${workspaceFolder}", "console": "integratedTerminal", "justMyCode": true
+    },
+    {
+      "name": "Prueba sintética (sin MediaPipe)",
+      "type": "debugpy", "request": "launch",
+      "program": "${workspaceFolder}/correr.py",
+      "args": ["--entrada", "pruebas/datos/video_propio.mp4", "--salida", "salidas/prueba_sintetica"],
+      "env": { "MANO_DETECTOR_FALSO": "auto" },
+      "preLaunchTask": "Generar datos sintéticos de prueba",
+      "cwd": "${workspaceFolder}", "console": "integratedTerminal"
+    },
+    {
+      "name": "Evaluar en DexYCB (20 secuencias)",
+      "type": "debugpy", "request": "launch",
+      "program": "${workspaceFolder}/herramientas/evaluar_dexycb.py",
+      "args": ["--dexycb", "${input:dexycb}", "--max-secuencias", "20", "--procesos", "4"],
+      "cwd": "${workspaceFolder}", "console": "integratedTerminal"
+    },
+    {
+      "name": "Anotar eventos de un video propio",
+      "type": "debugpy", "request": "launch",
+      "program": "${workspaceFolder}/herramientas/anotar.py",
+      "args": ["--video", "${input:entrada}"],
+      "cwd": "${workspaceFolder}", "console": "integratedTerminal"
+    },
+    {
+      "name": "Video lado a lado",
+      "type": "debugpy", "request": "launch",
+      "program": "${workspaceFolder}/herramientas/lado_a_lado.py",
+      "args": ["--entrada", "${input:entrada}", "--salida", "entregables/lado_a_lado.mp4"],
+      "cwd": "${workspaceFolder}", "console": "integratedTerminal"
+    }
+  ]
+}

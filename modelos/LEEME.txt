@@ -1,0 +1,5 @@
+Aquí van:
+  hand_landmarker.task     modelo de MediaPipe (correr.py lo descarga si falta; inclúyanlo en el .zip final)
+  config.json              lo crea herramientas/ajustar_kalman.py (parámetros ajustados en subject-01)
+  agarre.joblib            lo crea herramientas/entrenar_eventos.py (SVM y k-NN)
+  parametros_eventos.json  lo crea herramientas/entrenar_eventos.py
