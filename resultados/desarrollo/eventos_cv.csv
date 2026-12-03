@@ -1,0 +1,5 @@
+metodo,f1_param_defecto,f1_ajustado,vp,fp,fn,error_mediano_cuadros,costo_cambio,sesgo,ajuste_agarre
+difuso,63.98104265402845,64.95327102803739,139,89,61,2.0,2.0,0.0,2
+svm,78.65707434052757,81.81818181818183,162,34,38,2.5,8.0,0.0,3
+knn,78.75894988066825,81.0,162,38,38,3.0,8.0,0.0,3
+difuso_sin_flujo_objeto,,42.631578947368425,81,99,119,5.5,1.0,-0.2,1

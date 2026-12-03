@@ -1,0 +1,30 @@
+{
+  "mediapipe": {
+    "deteccion": 90.7534758558828,
+    "pck": 62.664716058347395,
+    "pck_detectados": 69.04938402343888,
+    "temblor": 2.7762284690295616,
+    "error_px": 10.046128379568312,
+    "cuadros_visibles": 13378,
+    "videos": 200,
+    "f1_eventos": 2.824858757062147,
+    "vp": 5,
+    "fp": 149,
+    "fn": 195
+  },
+  "desarrollo": {
+    "deteccion": 98.89370608461654,
+    "pck": 55.200791633741254,
+    "pck_detectados": 55.81830615844221,
+    "temblor": 1.4585112217231597,
+    "error_px": 15.432494296473974,
+    "cuadros_visibles": 13378,
+    "videos": 200,
+    "f1_eventos": 63.98104265402845,
+    "vp": 135,
+    "fp": 87,
+    "fn": 65
+  },
+  "config": "etapas activas: iluminacion, nitidez, piel, recorte, flujo, kalman, flujo_objeto, correccion; eventos: difuso",
+  "videos": 200
+}

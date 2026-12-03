@@ -1,0 +1,7 @@
+video,sistema,deteccion,temblor,f1_eventos,f1_agarrar,f1_soltar,vp,fp,fn,eventos_reales,eventos_predichos
+buena_luz,MediaPipe sin cambios,84.9084249084249,5.440237661309234,0.0,0.0,0.0,0,7,4,4,7
+buena_luz,Nuestro sistema,100.0,1.4387631226733746,0.0,0.0,0.0,0,16,4,4,16
+poca_luz,MediaPipe sin cambios,86.6231647634584,4.416161367636956,0.0,0.0,0.0,0,12,4,4,12
+poca_luz,Nuestro sistema,100.0,1.1127989951250594,8.0,15.384615384615385,0.0,1,20,3,4,21
+rapido,MediaPipe sin cambios,77.41007194244604,6.6294734748672965,0.0,0.0,0.0,0,0,5,5,0
+rapido,Nuestro sistema,100.0,4.578140626258113,0.0,0.0,0.0,0,5,5,5,5
